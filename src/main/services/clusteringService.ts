@@ -22,23 +22,11 @@ export class ClusteringService {
     const articleMap = new Map(allArticles.map((article) => [article.id, article]));
     const seedIds = new Set(articles.map((article) => article.id));
 
-    const clusters = articles.map((article) =>
-      this.buildClusterFromSeed(article, allArticles, vectors)
+    const candidateClusters = articles.map((article) =>
+      this.buildClusterCandidate(article, allArticles, articleMap, vectors, seedIds)
     );
 
-    return mergeClusters(clusters)
-      .map((clusterIds) => {
-        const clusterArticles = clusterIds
-          .map((articleId) => articleMap.get(articleId))
-          .filter((article): article is Article => Boolean(article));
-
-        return {
-          title: buildClusterTitle(clusterArticles),
-          reason: buildClusterReason(clusterArticles, seedIds, vectors),
-          articleIds: clusterArticles.map((article) => article.id)
-        };
-      })
-      .filter((cluster) => cluster.articleIds.length > 0);
+    return selectDistinctClusters(candidateClusters);
   }
 
   private loadRecentContextArticles(seedArticles: Article[], limit: number): Article[] {
@@ -81,14 +69,20 @@ export class ClusteringService {
       .slice(0, limit);
   }
 
-  private buildClusterFromSeed(
+  private buildClusterCandidate(
     seed: Article,
     allArticles: Article[],
-    vectors: Map<string, number[]>
-  ): string[] {
+    articleMap: Map<string, Article>,
+    vectors: Map<string, number[]>,
+    seedIds: Set<string>
+  ): ResolvedCluster {
     const seedVector = vectors.get(seed.id);
     if (!seedVector) {
-      return [seed.id];
+      return {
+        title: buildClusterTitle([seed]),
+        reason: buildClusterReason([seed], seedIds, vectors),
+        articleIds: [seed.id]
+      };
     }
 
     const neighbors = allArticles
@@ -97,12 +91,21 @@ export class ClusteringService {
         article,
         score: cosineSimilarity(seedVector, vectors.get(article.id))
       }))
-      .filter((entry) => entry.score >= 0.56)
+      .filter((entry) => entry.score >= 0.68)
       .sort((left, right) => right.score - left.score)
       .slice(0, 2)
       .map((entry) => entry.article.id);
 
-    return [seed.id, ...neighbors];
+    const clusterArticles = [seed.id, ...neighbors]
+      .slice(0, 3)
+      .map((articleId) => articleMap.get(articleId))
+      .filter((article): article is Article => Boolean(article));
+
+    return {
+      title: buildClusterTitle(clusterArticles),
+      reason: buildClusterReason(clusterArticles, seedIds, vectors),
+      articleIds: clusterArticles.map((article) => article.id)
+    };
   }
 }
 
@@ -110,29 +113,33 @@ function dedupeArticles(articles: Article[]): Article[] {
   return Array.from(new Map(articles.map((article) => [article.id, article])).values());
 }
 
-function mergeClusters(clusters: string[][]): string[][] {
-  const merged: Array<Set<string>> = [];
+function selectDistinctClusters(candidates: ResolvedCluster[]): ResolvedCluster[] {
+  const usedIds = new Set<string>();
 
-  for (const cluster of clusters) {
-    const ids = new Set(cluster);
-    const overlapping = merged.filter((existing) => cluster.some((id) => existing.has(id)));
-
-    if (overlapping.length === 0) {
-      merged.push(ids);
-      continue;
-    }
-
-    for (const existing of overlapping) {
-      for (const id of existing) {
-        ids.add(id);
+  return [...candidates]
+    .sort((left, right) => scoreClusterCandidate(right) - scoreClusterCandidate(left))
+    .filter((cluster) => {
+      const hasOverlap = cluster.articleIds.some((articleId) => usedIds.has(articleId));
+      if (hasOverlap) {
+        return false;
       }
-      merged.splice(merged.indexOf(existing), 1);
-    }
 
-    merged.push(ids);
-  }
+      if (cluster.articleIds.length === 1 && scoreClusterCandidate(cluster) < 1.1) {
+        return false;
+      }
 
-  return merged.map((cluster) => Array.from(cluster));
+      cluster.articleIds.forEach((articleId) => usedIds.add(articleId));
+      return true;
+    })
+    .slice(0, 6);
+}
+
+function scoreClusterCandidate(cluster: ResolvedCluster): number {
+  const sizeBonus = cluster.articleIds.length >= 2 ? 1.4 : 0.4;
+  const keywordBonus = /関連$/.test(cluster.title) ? 0.5 : 0;
+  const singletonPenalty = cluster.articleIds.length === 1 ? 0.6 : 0;
+  const broadPenalty = /ほか\d+件/.test(cluster.title) ? 0.4 : 0;
+  return sizeBonus + keywordBonus - singletonPenalty - broadPenalty;
 }
 
 function cosineSimilarity(left: number[], right: number[] | undefined): number {
@@ -166,9 +173,9 @@ function buildClusterTitle(articles: Article[]): string {
     return articles[0].title;
   }
 
-  const keyword = mostCommonKeyword(articles);
-  if (keyword) {
-    return `${keyword} 関連`;
+  const theme = inferThemeLabel(articles);
+  if (theme) {
+    return theme;
   }
 
   return `${articles[0].title} ほか${articles.length - 1}件`;
@@ -195,12 +202,33 @@ function buildClusterReason(
           .filter((score) => score >= 0)
           .reduce((sum, score, _index, array) => sum + score / array.length, 0);
 
-  const keyword = mostCommonKeyword(articles);
-  if (keyword) {
-    return `「${keyword}」を軸に、埋め込み類似度 ${avgScore.toFixed(2)} 前後の近い記事をまとめました。`;
+  const theme = inferThemeLabel(articles);
+  if (theme && theme !== '関連トピック') {
+    return `${theme}として、埋め込み類似度 ${avgScore.toFixed(2)} 前後の近い記事をまとめました。`;
   }
 
   return `埋め込み類似度 ${avgScore.toFixed(2)} 前後の近い記事をまとめました。`;
+}
+
+function inferThemeLabel(articles: Article[]): string | null {
+  const combined = articles
+    .map((article) => `${article.title} ${article.summary ?? ''} ${article.contentSnippet ?? ''}`)
+    .join(' ');
+
+  if (/(photoshop|premiere|firefly|adobe|vsco|photo|video|creative)/i.test(combined)) {
+    return 'クリエイティブAI・制作ツール';
+  }
+
+  if (/(agent|ai assistant|copilot|scout|autopilot|prompt|llm|anthropic|chatgpt|claude)/i.test(combined)) {
+    return 'AI業務支援・エージェント';
+  }
+
+  if (/(rust|rails|app dev|cli|developer|開発|エンジニア|cross-platform|windows app)/i.test(combined)) {
+    return '開発ツール・実装知見';
+  }
+
+  const keyword = mostCommonKeyword(articles);
+  return keyword ? `${keyword} 関連` : null;
 }
 
 function mostCommonKeyword(articles: Article[]): string | null {
