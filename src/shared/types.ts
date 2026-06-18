@@ -43,6 +43,7 @@ export type UserProfile = {
 export type AppSettings = {
   ollamaEndpoint: string;
   ollamaModel: string;
+  ollamaEmbeddingModel: string;
   notificationsEnabled: boolean;
   maxArticlesPerRun: number;
 };

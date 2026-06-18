@@ -1,6 +1,6 @@
 # nagi RSS
 
-macOS向けのローカル完結RSSパーソナル通知アプリです。Electron + React + TypeScriptで構成し、SQLiteに記事を保存し、Ollama経由で関連記事クラスタリングと推薦理由生成を行います。
+macOS向けのローカル完結RSSパーソナル通知アプリです。Electron + React + TypeScriptで構成し、SQLiteに記事と埋め込みベクトルを保存し、Ollama経由で関連記事推薦を行います。
 
 ## セットアップ
 
@@ -21,6 +21,7 @@ npm run dev
 
 ```bash
 ollama pull gemma:e4b
+ollama pull nomic-embed-text
 ```
 
 3. Ollamaを起動
@@ -37,6 +38,7 @@ curl http://localhost:11434/api/chat \
   -d '{
     "model": "gemma:e4b",
     "stream": false,
+    "think": false,
     "messages": [{"role": "user", "content": "OKとだけ返してください"}]
   }'
 ```
@@ -49,7 +51,7 @@ curl http://localhost:11434/api/chat \
 - RSS記事の取得とSQLite保存
 - 新着記事一覧表示
 - ユーザープロファイルJSON編集
-- Ollama `gemma:e4b` による関連記事クラスタリング
+- SQLite保存の埋め込みベクトルと総当たり類似度検索による関連記事クラスタリング
 - 推薦理由生成
 - macOS通知と通知クリックからのクラスタ詳細遷移
 
@@ -76,10 +78,11 @@ src/
 - 設定画面の `Ollama endpoint` が `http://localhost:11434/api/chat` になっているか確認してください
 - ファイアウォールやローカルネットワーク制限を確認してください
 
-### `gemma:e4b` が見つからない
+### `gemma:e4b` または `nomic-embed-text` が見つからない
 
 ```bash
 ollama pull gemma:e4b
+ollama pull nomic-embed-text
 ```
 
 その後、設定画面で `接続確認` を実行してください。

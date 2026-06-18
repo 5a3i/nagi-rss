@@ -1,6 +1,7 @@
 export const DEFAULT_SETTINGS = {
   ollamaEndpoint: 'http://localhost:11434/api/chat',
   ollamaModel: 'gemma:e4b',
+  ollamaEmbeddingModel: 'nomic-embed-text',
   notificationsEnabled: true,
   maxArticlesPerRun: 20
 } as const;

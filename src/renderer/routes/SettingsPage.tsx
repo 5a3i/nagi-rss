@@ -36,7 +36,7 @@ export function SettingsPage(): JSX.Element {
       <header className="space-y-2">
         <p className="text-sm uppercase tracking-[0.2em] text-leaf/60">Settings</p>
         <h2 className="text-3xl font-semibold">設定</h2>
-        <p className="text-sm text-ink/65">Ollama接続先、モデル、通知、1回あたりの記事数を設定します。</p>
+        <p className="text-sm text-ink/65">Ollama接続先、生成モデル、埋め込みモデル、通知、1回あたりの記事数を設定します。</p>
       </header>
 
       {status ? (
@@ -58,6 +58,16 @@ export function SettingsPage(): JSX.Element {
           <input
             value={settings.ollamaModel}
             onChange={(event) => setSettings({ ...settings, ollamaModel: event.target.value })}
+            className="w-full rounded-2xl border border-leaf/10 bg-white px-4 py-3 text-sm outline-none focus:border-leaf/30"
+          />
+        </label>
+        <label className="space-y-2">
+          <span className="text-sm font-medium">Embedding model</span>
+          <input
+            value={settings.ollamaEmbeddingModel}
+            onChange={(event) =>
+              setSettings({ ...settings, ollamaEmbeddingModel: event.target.value })
+            }
             className="w-full rounded-2xl border border-leaf/10 bg-white px-4 py-3 text-sm outline-none focus:border-leaf/30"
           />
         </label>

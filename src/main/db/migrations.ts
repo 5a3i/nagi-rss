@@ -54,6 +54,15 @@ export function runMigrations(db: SqliteLike): void {
       created_at TEXT NOT NULL,
       FOREIGN KEY(cluster_id) REFERENCES clusters(id) ON DELETE CASCADE
     );
+
+    CREATE TABLE IF NOT EXISTS article_embeddings (
+      article_id TEXT PRIMARY KEY,
+      vector TEXT NOT NULL,
+      source_text TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      FOREIGN KEY(article_id) REFERENCES articles(id) ON DELETE CASCADE
+    );
   `);
 
   const insertSetting = db.prepare(`

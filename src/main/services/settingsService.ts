@@ -31,6 +31,7 @@ export class SettingsService {
       const settings: AppSettings = {
         ollamaEndpoint: DEFAULT_SETTINGS.ollamaEndpoint,
         ollamaModel: DEFAULT_SETTINGS.ollamaModel,
+        ollamaEmbeddingModel: DEFAULT_SETTINGS.ollamaEmbeddingModel,
         notificationsEnabled: DEFAULT_SETTINGS.notificationsEnabled,
         maxArticlesPerRun: DEFAULT_SETTINGS.maxArticlesPerRun
       };

@@ -28,6 +28,10 @@ export class RecommendationPipeline {
 
     const articles = newArticles.slice(0, settingsResult.data.maxArticlesPerRun);
     const clusters = await this.clusteringService.clusterArticles(articles);
+    const clusterArticleIds = new Set(clusters.flatMap((cluster) => cluster.articleIds));
+    const articlesForRecommendation = clusterArticleIds.size === 0
+      ? articles
+      : this.loadArticlesForClusters(Array.from(clusterArticleIds));
     const db = getDb();
     const insert = db.prepare(`
       INSERT INTO clusters (id, title, summary, recommendation_reason, article_ids, created_at)
@@ -47,7 +51,7 @@ export class RecommendationPipeline {
     for (const cluster of clusters) {
       const recommendationReason = await this.recommendationService.buildRecommendation(
         cluster,
-        articles,
+        articlesForRecommendation,
         profileResult.data
       );
       rows.push({
@@ -78,5 +82,41 @@ export class RecommendationPipeline {
     }
 
     return rows.length;
+  }
+
+  private loadArticlesForClusters(articleIds: string[]): Article[] {
+    const db = getDb();
+    const placeholders = articleIds.map(() => '?').join(', ');
+    const rows = db
+      .prepare(`
+        SELECT
+          articles.id,
+          articles.feed_id,
+          feeds.title AS feed_title,
+          articles.title,
+          articles.url,
+          articles.published_at,
+          articles.summary,
+          articles.content_snippet,
+          articles.created_at,
+          articles.updated_at
+        FROM articles
+        JOIN feeds ON feeds.id = articles.feed_id
+        WHERE articles.id IN (${placeholders})
+      `)
+      .all(...articleIds) as Array<Record<string, string | null>>;
+
+    return rows.map((row) => ({
+      id: String(row.id),
+      feedId: String(row.feed_id),
+      feedTitle: String(row.feed_title),
+      title: String(row.title),
+      url: String(row.url),
+      publishedAt: row.published_at,
+      summary: row.summary,
+      contentSnippet: row.content_snippet,
+      createdAt: String(row.created_at),
+      updatedAt: String(row.updated_at)
+    }));
   }
 }
