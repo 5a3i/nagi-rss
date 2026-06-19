@@ -4,6 +4,7 @@ import { ClusteringService } from './clusteringService';
 import { RecommendationService } from './recommendationService';
 import { SettingsService } from './settingsService';
 import { NotificationService } from './notificationService';
+import { ContentFetchService } from './contentFetchService';
 import type { Article, ClusterGenerationSummary } from '@shared/types';
 import { getMainWindow } from '@main/window';
 
@@ -12,7 +13,8 @@ export class RecommendationPipeline {
     private readonly clusteringService = new ClusteringService(),
     private readonly recommendationService = new RecommendationService(),
     private readonly settingsService = new SettingsService(),
-    private readonly notificationService = new NotificationService(() => getMainWindow())
+    private readonly notificationService = new NotificationService(() => getMainWindow()),
+    private readonly contentFetchService = new ContentFetchService()
   ) {}
 
   async processNewArticles(newArticles: Article[]): Promise<number> {
@@ -21,13 +23,12 @@ export class RecommendationPipeline {
     }
 
     const settingsResult = this.settingsService.getSettings();
-    const profileResult = this.settingsService.getProfile();
-    if (!settingsResult.ok || !profileResult.ok) {
-      throw new Error('設定またはプロフィールの読み込みに失敗しました。');
+    if (!settingsResult.ok) {
+      throw new Error('設定の読み込みに失敗しました。');
     }
 
     const articles = newArticles.slice(0, settingsResult.data.maxArticlesPerRun);
-    const clusters = await this.clusteringService.clusterByProfile(articles, profileResult.data);
+    const clusters = await this.clusteringService.clusterArticles(articles);
     const clusterArticleIds = new Set(clusters.flatMap((cluster) => cluster.articleIds));
     const articlesForRecommendation = clusterArticleIds.size === 0
       ? articles
@@ -51,8 +52,7 @@ export class RecommendationPipeline {
     for (const cluster of clusters) {
       const result = await this.recommendationService.buildRecommendation(
         cluster,
-        articlesForRecommendation,
-        profileResult.data
+        articlesForRecommendation
       );
       rows.push({
         id: uuidv4(),
@@ -75,7 +75,8 @@ export class RecommendationPipeline {
       throw error;
     }
 
-    if (settingsResult.data.notificationsEnabled) {
+    const settings = settingsResult.data;
+    if (settings.notificationsEnabled) {
       for (const row of rows) {
         this.notificationService.notifyCluster(row.id, row.title, row.recommendationReason);
       }
@@ -91,10 +92,17 @@ export class RecommendationPipeline {
     }
 
     const articles = this.loadLatestArticles(settingsResult.data.maxArticlesPerRun);
+
+    // Enrich articles that don't have full_content yet before clustering
+    await this.contentFetchService.enrichArticles(articles.map((a) => a.id));
+
+    // Reload articles so full_content is available for embedding
+    const enrichedArticles = this.loadLatestArticles(settingsResult.data.maxArticlesPerRun);
+
     const db = getDb();
     db.prepare('DELETE FROM clusters').run();
 
-    const clustersCreated = await this.processNewArticles(articles);
+    const clustersCreated = await this.processNewArticles(enrichedArticles);
     return {
       sourceArticlesCount: articles.length,
       clustersCreated
@@ -114,6 +122,7 @@ export class RecommendationPipeline {
           articles.published_at,
           articles.summary,
           articles.content_snippet,
+          articles.full_content,
           articles.created_at,
           articles.updated_at
         FROM articles
@@ -132,6 +141,7 @@ export class RecommendationPipeline {
       publishedAt: row.published_at,
       summary: row.summary,
       contentSnippet: row.content_snippet,
+      fullContent: row.full_content ?? null,
       createdAt: String(row.created_at),
       updatedAt: String(row.updated_at)
     }));
@@ -151,6 +161,7 @@ export class RecommendationPipeline {
           articles.published_at,
           articles.summary,
           articles.content_snippet,
+          articles.full_content,
           articles.created_at,
           articles.updated_at
         FROM articles
@@ -168,6 +179,7 @@ export class RecommendationPipeline {
       publishedAt: row.published_at,
       summary: row.summary,
       contentSnippet: row.content_snippet,
+      fullContent: row.full_content ?? null,
       createdAt: String(row.created_at),
       updatedAt: String(row.updated_at)
     }));

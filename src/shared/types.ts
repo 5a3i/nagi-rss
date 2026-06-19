@@ -15,6 +15,7 @@ export type Article = {
   publishedAt: string | null;
   summary: string | null;
   contentSnippet: string | null;
+  fullContent: string | null;
   createdAt: string;
   updatedAt: string;
 };

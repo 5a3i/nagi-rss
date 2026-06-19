@@ -2,9 +2,11 @@ import Parser from 'rss-parser';
 import { v4 as uuidv4 } from 'uuid';
 import type { Article, Feed } from '@shared/types';
 import { getDb } from '@main/db';
+import { ContentFetchService } from './contentFetchService';
 
 export class RssService {
   private parser = new Parser();
+  private contentFetchService = new ContentFetchService();
 
   async refreshFeeds(feeds: Feed[]): Promise<{ newArticles: Article[]; fetchedFeedsCount: number }> {
     const db = getDb();
@@ -46,6 +48,7 @@ export class RssService {
           publishedAt: item.isoDate ?? item.pubDate ?? null,
           summary: item.content?.trim() || item.contentSnippet?.trim() || null,
           contentSnippet: item.contentSnippet?.trim() || null,
+          fullContent: null,
           createdAt: now,
           updatedAt: now
         };
@@ -66,6 +69,11 @@ export class RssService {
           created.push(article);
         }
       }
+    }
+
+    if (created.length > 0) {
+      // Fire and forget — enrich content in background without blocking RSS refresh
+      this.contentFetchService.enrichArticles(created.map((a) => a.id)).catch(() => {});
     }
 
     return { newArticles: created, fetchedFeedsCount: feeds.length };

@@ -11,6 +11,13 @@ export function runMigrations(db: SqliteLike): void {
   db.exec(`PRAGMA journal_mode = WAL;`);
   db.exec(`PRAGMA foreign_keys = ON;`);
 
+  // Add full_content column if not exists
+  try {
+    db.exec(`ALTER TABLE articles ADD COLUMN full_content TEXT`);
+  } catch {
+    // column already exists
+  }
+
   db.exec(`
     CREATE TABLE IF NOT EXISTS feeds (
       id TEXT PRIMARY KEY,

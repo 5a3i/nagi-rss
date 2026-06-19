@@ -100,7 +100,11 @@ export class EmbeddingService {
   }
 
   private buildSourceText(article: Article): string {
-    return [article.feedTitle, article.title, truncate(article.summary ?? article.contentSnippet ?? '', 180)]
+    const body = article.fullContent
+      ?? article.summary
+      ?? article.contentSnippet
+      ?? '';
+    return [article.title, truncate(body, 400)]
       .filter(Boolean)
       .join('\n')
       .trim();

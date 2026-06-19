@@ -1,4 +1,4 @@
-import type { Article, UserProfile } from '@shared/types';
+import type { Article } from '@shared/types';
 import { getDb } from '@main/db';
 import { EmbeddingService } from './embeddingService';
 import { OllamaService } from './ollamaService';
@@ -9,91 +9,11 @@ export type ResolvedCluster = {
   articleIds: string[];
 };
 
-type ResolvedClusterInternal = ResolvedCluster & { bucketVector: number[] };
-
 export class ClusteringService {
   constructor(
     private readonly embeddingService = new EmbeddingService(),
     private readonly ollamaService = new OllamaService()
   ) {}
-
-  async clusterByProfile(articles: Article[], userProfile: UserProfile): Promise<ResolvedCluster[]> {
-    if (articles.length === 0) {
-      return [];
-    }
-
-    const buckets = buildProfileBuckets(userProfile);
-    const bucketTexts = buckets.map((b) => b.query);
-
-    const [articleVectors, rawBucketVectors] = await Promise.all([
-      this.embeddingService.ensureEmbeddings(articles),
-      this.ollamaService.embed(bucketTexts)
-    ]);
-
-    const bucketVectors = buckets.map((bucket, i) => ({
-      bucket,
-      vector: rawBucketVectors[i] ?? []
-    }));
-
-    // 各記事を最も近いバケツに振り分け
-    const bucketArticles = new Map<string, Array<{ article: Article; score: number }>>();
-    for (const bucket of buckets) {
-      bucketArticles.set(bucket.label, []);
-    }
-
-    for (const article of articles) {
-      const articleVector = articleVectors.get(article.id);
-      if (!articleVector) continue;
-
-      let bestLabel = '';
-      let bestScore = -1;
-
-      for (const { bucket, vector } of bucketVectors) {
-        if (vector.length === 0) continue;
-        const score = cosineSimilarity(articleVector, vector);
-        if (score > bestScore) {
-          bestScore = score;
-          bestLabel = bucket.label;
-        }
-      }
-
-      if (bestLabel) {
-        bucketArticles.get(bestLabel)?.push({ article, score: Math.max(bestScore, 0) });
-      }
-    }
-
-    // バケツごとにクラスタを組み立て（上位3記事）
-    const clusters: ResolvedClusterInternal[] = [];
-    for (const { bucket, vector } of bucketVectors) {
-      const entries = (bucketArticles.get(bucket.label) ?? [])
-        .sort((a, b) => b.score - a.score)
-        .slice(0, 3);
-
-      if (entries.length === 0) continue;
-
-      const clusterArticles = entries.map((e) => e.article);
-      const avgScore = entries.reduce((sum, e) => sum + e.score, 0) / entries.length;
-      const diversityBonus = new Set(clusterArticles.map((a) => a.feedId)).size >= 2 ? 1 : 0;
-      const _ = diversityBonus; // used implicitly via avgScore ordering
-
-      clusters.push({
-        title: bucket.label,
-        reason: buildProfileClusterReason(bucket.label, avgScore, clusterArticles),
-        articleIds: clusterArticles.map((a) => a.id),
-        bucketVector: vector
-      } satisfies ResolvedClusterInternal);
-    }
-
-    // スコア（バケツへの平均近さ）でソート、最大4件
-    return clusters
-      .sort((a, b) => {
-        const scoreA = (bucketArticles.get(a.title) ?? []).slice(0, 3).reduce((s, e) => s + e.score, 0);
-        const scoreB = (bucketArticles.get(b.title) ?? []).slice(0, 3).reduce((s, e) => s + e.score, 0);
-        return scoreB - scoreA;
-      })
-      .slice(0, 4)
-      .map(({ bucketVector: _bv, ...rest }) => rest);
-  }
 
   async clusterArticles(articles: Article[]): Promise<ResolvedCluster[]> {
     if (articles.length === 0) {
@@ -127,6 +47,7 @@ export class ClusteringService {
           articles.published_at,
           articles.summary,
           articles.content_snippet,
+          articles.full_content,
           articles.created_at,
           articles.updated_at
         FROM articles
@@ -146,6 +67,7 @@ export class ClusteringService {
         publishedAt: row.published_at,
         summary: row.summary,
         contentSnippet: row.content_snippet,
+        fullContent: row.full_content ?? null,
         createdAt: String(row.created_at),
         updatedAt: String(row.updated_at)
       }))
@@ -382,37 +304,3 @@ function looksLikeSlugFragment(token: string): boolean {
   return false;
 }
 
-// ---- Profile-anchored clustering helpers ----
-
-type ProfileBucket = {
-  label: string;
-  query: string;
-};
-
-function buildProfileBuckets(userProfile: UserProfile): ProfileBucket[] {
-  const buckets: ProfileBucket[] = [];
-
-  // currentProjects を最優先バケツに（具体的なため embedding が効きやすい）
-  for (const project of userProfile.currentProjects.slice(0, 2)) {
-    buckets.push({ label: project, query: project });
-  }
-
-  // interests からプロジェクトと重複しないものを追加、最大4バケツ
-  for (const interest of userProfile.interests) {
-    if (buckets.length >= 4) break;
-    const alreadyCovered = buckets.some(
-      (b) => b.label === interest || b.query.includes(interest)
-    );
-    if (!alreadyCovered) {
-      buckets.push({ label: interest, query: interest });
-    }
-  }
-
-  return buckets;
-}
-
-function buildProfileClusterReason(label: string, avgScore: number, articles: Article[]): string {
-  const feedCount = new Set(articles.map((a) => a.feedId)).size;
-  const diversity = feedCount >= 2 ? `${feedCount}つのフィードから` : '';
-  return `「${label}」との関連度 ${avgScore.toFixed(2)} 前後の記事を${diversity}まとめました。`;
-}

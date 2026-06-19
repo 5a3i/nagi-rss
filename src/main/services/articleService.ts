@@ -33,6 +33,7 @@ export class ArticleService {
             articles.published_at,
             articles.summary,
             articles.content_snippet,
+            articles.full_content,
             articles.created_at,
             articles.updated_at
           FROM articles
@@ -51,6 +52,7 @@ export class ArticleService {
           publishedAt: row.published_at,
           summary: row.summary,
           contentSnippet: row.content_snippet,
+          fullContent: row.full_content ?? null,
           createdAt: String(row.created_at),
           updatedAt: String(row.updated_at)
         }))
