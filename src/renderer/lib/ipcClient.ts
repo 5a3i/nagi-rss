@@ -3,6 +3,7 @@ import type {
   Article,
   Cluster,
   ClusterDetail,
+  ClusterGenerationSummary,
   Feed,
   OllamaHealth,
   OperationResult,
@@ -31,7 +32,8 @@ const fallbackApi = {
   },
   clusters: {
     list: (): Promise<OperationResult<Cluster[]>> => unavailable(),
-    get: (): Promise<OperationResult<ClusterDetail>> => unavailable()
+    get: (): Promise<OperationResult<ClusterDetail>> => unavailable(),
+    regenerate: (): Promise<OperationResult<ClusterGenerationSummary>> => unavailable()
   },
   profile: {
     get: (): Promise<OperationResult<UserProfile>> => unavailable(),

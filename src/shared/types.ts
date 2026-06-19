@@ -73,6 +73,11 @@ export type RefreshSummary = {
   clustersCreated: number;
 };
 
+export type ClusterGenerationSummary = {
+  sourceArticlesCount: number;
+  clustersCreated: number;
+};
+
 export type ClusteringModelResponse = {
   clusters: Array<{
     title: string;

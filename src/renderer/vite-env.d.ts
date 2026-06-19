@@ -5,6 +5,7 @@ import type {
   Article,
   Cluster,
   ClusterDetail,
+  ClusterGenerationSummary,
   Feed,
   OllamaHealth,
   OperationResult,
@@ -27,6 +28,7 @@ declare global {
       clusters: {
         list: () => Promise<OperationResult<Cluster[]>>;
         get: (clusterId: string) => Promise<OperationResult<ClusterDetail>>;
+        regenerate: () => Promise<OperationResult<ClusterGenerationSummary>>;
       };
       profile: {
         get: () => Promise<OperationResult<UserProfile>>;

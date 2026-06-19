@@ -32,6 +32,24 @@ function createWindow(): BrowserWindow {
 
   setMainWindow(window);
 
+  if (process.env.NODE_ENV === 'development') {
+    window.webContents.openDevTools({ mode: 'detach' });
+  }
+
+  window.webContents.on('console-message', (_event, level, message, line, sourceId) => {
+    if (level >= 2) {
+      log.error(`[renderer] ${message} (${sourceId}:${line})`);
+    }
+  });
+
+  window.webContents.on('render-process-gone', (_event, details) => {
+    log.error('[renderer crashed]', details.reason, details.exitCode);
+  });
+
+  window.webContents.on('did-fail-load', (_event, errorCode, errorDescription) => {
+    log.error('[load failed]', errorCode, errorDescription);
+  });
+
   window.webContents.on('did-finish-load', () => {
     void window.webContents
       .executeJavaScript('typeof window.nagiApi')

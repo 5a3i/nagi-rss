@@ -1,5 +1,12 @@
-import type { Article, Cluster, ClusterDetail, OperationResult } from '@shared/types';
+import type {
+  Article,
+  Cluster,
+  ClusterDetail,
+  ClusterGenerationSummary,
+  OperationResult
+} from '@shared/types';
 import { getDb } from '@main/db';
+import { RecommendationPipeline } from './recommendationPipeline';
 
 function ok<T>(data: T): OperationResult<T> {
   return { ok: true, data };
@@ -21,6 +28,8 @@ function mapCluster(row: Record<string, string>): Cluster {
 }
 
 export class ClusterService {
+  constructor(private readonly recommendationPipeline = new RecommendationPipeline()) {}
+
   listClusters(): OperationResult<Cluster[]> {
     try {
       const db = getDb();
@@ -106,6 +115,15 @@ export class ClusterService {
       });
     } catch (error) {
       return fail('クラスタ詳細の取得に失敗しました。', String(error));
+    }
+  }
+
+  async regenerateClusters(): Promise<OperationResult<ClusterGenerationSummary>> {
+    try {
+      const summary = await this.recommendationPipeline.regenerateFromLatestArticles();
+      return ok(summary);
+    } catch (error) {
+      return fail('おすすめクラスタの再生成に失敗しました。', String(error));
     }
   }
 }

@@ -6,4 +6,5 @@ export function registerClusterIpc(): void {
 
   ipcMain.handle('clusters:list', () => service.listClusters());
   ipcMain.handle('clusters:get', (_event, clusterId: string) => service.getCluster(clusterId));
+  ipcMain.handle('clusters:regenerate', () => service.regenerateClusters());
 }

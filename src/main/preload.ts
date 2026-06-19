@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron';
 import type {
   AppSettings,
   ClusterDetail,
+  ClusterGenerationSummary,
   Feed,
   OllamaHealth,
   OperationResult,
@@ -24,7 +25,9 @@ const api = {
   clusters: {
     list: (): Promise<OperationResult<Cluster[]>> => ipcRenderer.invoke('clusters:list'),
     get: (clusterId: string): Promise<OperationResult<ClusterDetail>> =>
-      ipcRenderer.invoke('clusters:get', clusterId)
+      ipcRenderer.invoke('clusters:get', clusterId),
+    regenerate: (): Promise<OperationResult<ClusterGenerationSummary>> =>
+      ipcRenderer.invoke('clusters:regenerate')
   },
   profile: {
     get: (): Promise<OperationResult<UserProfile>> => ipcRenderer.invoke('profile:get'),

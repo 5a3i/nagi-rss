@@ -111,6 +111,9 @@ const RECOMMENDATION_PROMPT = `
 - Markdown禁止
 - 箇条書き禁止
 - 強調記号禁止
+- 抽象語だけで終わらせず、記事タイトル中の具体語を1つ以上入れる
+- 「なぜ今このユーザー向けなのか」を1文目で示す
+- 可能なら「まず読むなら『記事タイトル』」の形で1本すすめる
 ユーザープロファイル:
 {{userProfileJson}}
 記事クラスタ:
@@ -221,15 +224,18 @@ async function main() {
         vectors = sourceTexts.map((text) => createLocalEmbedding(text));
       }
 
-      const clusters = mergeClusters(
-        limitedArticles.map((article, index) =>
-          buildClusterFromSeed(index, limitedArticles, vectors).map((item) => limitedArticles[item])
-        )
-      ).map((clusterArticles) => ({
-        title: buildClusterTitle(clusterArticles),
-        reason: buildClusterReason(clusterArticles, vectors, limitedArticles),
-        articleIds: clusterArticles.map((article) => article.id)
-      }));
+      const rawClusters = selectDistinctClusters(
+        limitedArticles.map((article, index) => {
+          const clusterArticles = buildClusterFromSeed(index, limitedArticles, vectors).map((item) => limitedArticles[item]);
+          return {
+            title: buildClusterTitle(clusterArticles),
+            reason: buildClusterReason(clusterArticles, vectors, limitedArticles),
+            articleIds: clusterArticles.map((candidate) => candidate.id)
+          };
+        })
+      );
+      const articleMap = new Map(limitedArticles.map((article) => [article.id, article]));
+      const clusters = rankClustersForDisplay(rawClusters, articleMap, profile);
 
       const insertCluster = db.prepare(`
         INSERT INTO clusters (id, title, summary, recommendation_reason, article_ids, created_at)
@@ -252,6 +258,10 @@ async function main() {
                 {
                   title: cluster.title,
                   reason: cluster.reason,
+                  clusterTheme: inferClusterTheme(clusterArticles),
+                  leadArticleTitle: pickLeadArticle(clusterArticles)?.title ?? null,
+                  recommendedAngle: inferRecommendedAngle(clusterArticles, profile),
+                  whyNow: inferWhyNow(clusterArticles, profile),
                   articles: clusterArticles.slice(0, 3).map((article) => ({
                     id: article.id,
                     title: article.title,
@@ -301,36 +311,30 @@ function buildSourceText(article) {
 function buildClusterFromSeed(seedIndex, articles, vectors) {
   const neighbors = articles
     .map((article, index) => ({ index, article, score: cosineSimilarity(vectors[seedIndex], vectors[index]) }))
-    .filter((entry) => entry.index !== seedIndex && entry.score >= 0.56)
+    .filter((entry) => entry.index !== seedIndex && entry.score >= 0.58)
     .sort((left, right) => right.score - left.score)
     .slice(0, 2)
     .map((entry) => entry.index);
-  return [seedIndex, ...neighbors];
+  return [seedIndex, ...neighbors].slice(0, 3);
 }
 
-function mergeClusters(clusterArticles) {
-  const merged = [];
-  for (const cluster of clusterArticles) {
-    const ids = new Set(cluster.map((article) => article.id));
-    const overlaps = merged.filter((existing) => cluster.some((article) => existing.has(article.id)));
-    if (overlaps.length === 0) {
-      merged.push(ids);
-      continue;
-    }
-    for (const existing of overlaps) {
-      for (const id of existing) ids.add(id);
-      merged.splice(merged.indexOf(existing), 1);
-    }
-    merged.push(ids);
-  }
-
-  return merged.map((clusterIds) =>
-    Array.from(clusterIds).map((id) => clusterArticles.flat().find((article) => article.id === id))
-  ).map((articles) => articles.filter(Boolean));
+function selectDistinctClusters(candidates) {
+  const usedIds = new Set();
+  return [...candidates]
+    .sort((left, right) => scoreClusterCandidate(right) - scoreClusterCandidate(left))
+    .filter((cluster) => {
+      if (cluster.articleIds.some((id) => usedIds.has(id))) return false;
+      if (cluster.articleIds.length === 1 && scoreClusterCandidate(cluster) < 1.1) return false;
+      cluster.articleIds.forEach((id) => usedIds.add(id));
+      return true;
+    })
+    .slice(0, 6);
 }
 
 function buildClusterTitle(articles) {
   if (articles.length === 1) return articles[0].title;
+  const theme = inferClusterTheme(articles);
+  if (theme && theme !== '関連トピック') return theme;
   const keyword = mostCommonKeyword(articles);
   if (keyword) return `${keyword} 関連`;
   return `${articles[0].title} ほか${articles.length - 1}件`;
@@ -347,9 +351,9 @@ function buildClusterReason(articles, vectors, allArticles) {
     .filter((index) => index >= 0)
     .map((index) => cosineSimilarity(vectors[firstIndex], vectors[index]));
   const average = scores.length > 0 ? scores.reduce((sum, value) => sum + value, 0) / scores.length : 0;
-  const keyword = mostCommonKeyword(articles);
-  return keyword
-    ? `「${keyword}」を軸に、埋め込み類似度 ${average.toFixed(2)} 前後の近い記事をまとめました。`
+  const theme = inferClusterTheme(articles);
+  return theme && theme !== '関連トピック'
+    ? `${theme}として、埋め込み類似度 ${average.toFixed(2)} 前後の近い記事をまとめました。`
     : `埋め込み類似度 ${average.toFixed(2)} 前後の近い記事をまとめました。`;
 }
 
@@ -429,6 +433,96 @@ function sanitizeRecommendation(value) {
     .replace(/\s+/g, ' ')
     .replace(/^おすすめ理由[:：]\s*/i, '')
     .trim();
+}
+
+function scoreClusterCandidate(cluster) {
+  const sizeBonus = cluster.articleIds.length >= 2 ? 1.4 : 0.4;
+  const keywordBonus = /関連$/.test(cluster.title) ? 0.5 : 0;
+  const singletonPenalty = cluster.articleIds.length === 1 ? 0.6 : 0;
+  const broadPenalty = /ほか\d+件/.test(cluster.title) ? 0.4 : 0;
+  return sizeBonus + keywordBonus - singletonPenalty - broadPenalty;
+}
+
+function rankClustersForDisplay(clusters, articleMap, profile) {
+  const ranked = clusters
+    .map((cluster) => {
+      const articles = cluster.articleIds.map((id) => articleMap.get(id)).filter(Boolean);
+      return {
+        cluster,
+        score: scoreClusterForUser(articles, profile)
+      };
+    })
+    .filter(({ cluster, score }) => cluster.articleIds.length > 0 && score >= 0.9)
+    .sort((left, right) => right.score - left.score)
+    .slice(0, 4)
+    .map(({ cluster }) => cluster);
+
+  return ranked.length > 0 ? ranked : clusters.slice(0, 4);
+}
+
+function scoreClusterForUser(articles, profile) {
+  if (articles.length === 0) return 0;
+  const combined = articles.map((article) => `${article.title} ${article.summary ?? ''} ${article.contentSnippet ?? ''}`).join(' ').toLowerCase();
+  const profileTerms = [...profile.interests, ...profile.currentProjects].join(' ').toLowerCase();
+  let score = articles.length >= 2 ? 1.2 : 0.45;
+  if (/(llm|ai|agent|prompt|chatgpt|claude|gemma|ollama)/i.test(combined)) score += 0.8;
+  if (/(mac|apple|ios|desktop|app|ux|product|workflow)/i.test(combined)) score += 0.45;
+  if (/(rust|rails|developer|cli|開発|実装|エンジニア)/i.test(combined)) score += 0.45;
+  if (/(llm|ai|mac|product|workflow|rss|アプリ|開発)/i.test(profileTerms)) score += 0.35;
+  if (/(prime day|deal|sale|shopping|fortnite|skin|midterms|election)/i.test(combined)) score -= 0.9;
+  if (articles.length === 1 && !/(llm|ai|mac|apple|adobe|rust|rails|app)/i.test(combined)) score -= 0.4;
+  return score;
+}
+
+function inferClusterTheme(articles) {
+  const text = articles.map((article) => `${article.title} ${article.summary ?? ''}`).join(' ');
+  if (/(photoshop|premiere|firefly|adobe|vsco|photo|video)/i.test(text)) return 'クリエイティブAI・制作ツール';
+  if (/(scout|autopilot|agent|llm|chatgpt|claude|prompt|copilot)/i.test(text)) return 'AI業務支援・エージェント';
+  if (/(rust|rails|developer|cli|開発|実装|エンジニア)/i.test(text)) return '開発ツール・実装知見';
+  return '関連トピック';
+}
+
+function inferRecommendedAngle(articles, profile) {
+  const text = articles.map((article) => `${article.title} ${article.summary ?? ''}`).join(' ');
+  const themes = inferProfileThemes(profile);
+  if (/(photoshop|premiere|firefly|adobe|vsco|photo|video)/i.test(text)) return `${themes[0] ?? '制作支援'}に関係するクリエイティブAIの実務変化`;
+  if (/(apple|mac|ram|studio pro|app)/i.test(text)) return `${themes[0] ?? '開発'}に関係するプロダクト・プラットフォーム動向`;
+  if (/(scout|autopilot|anthropic|export|ai|agent|llm|chatgpt|claude|prompt)/i.test(text)) return `${themes[0] ?? 'ローカルLLM活用'}に関係する業務導入と運用のヒント`;
+  if (/(fortnite|game|subscription|studio)/i.test(text)) return `${themes[1] ?? 'プロダクト設計'}に関係する収益モデルやUX設計`;
+  if (/(rust|rails|developer|cli|開発|実装|エンジニア)/i.test(text)) return `${themes[1] ?? '開発'}に関係する実装ノウハウ`;
+  return `${themes[0] ?? '現在の関心'}に関係する実務ヒント`;
+}
+
+function inferWhyNow(articles, profile) {
+  const text = articles.map((article) => `${article.title} ${article.summary ?? ''}`).join(' ');
+  const themes = inferProfileThemes(profile);
+  if (/(scout|autopilot|agent|prompt|chatgpt|claude|llm)/i.test(text)) return `${themes[0] ?? '現在の関心'}に近く、日々の情報整理や作業自動化の判断材料になります。`;
+  if (/(photoshop|premiere|firefly|adobe|vsco)/i.test(text)) return `${themes[1] ?? 'プロダクト設計'}の観点で、制作フローにAIがどう入り込むか把握できます。`;
+  if (/(rust|rails|developer|cli|開発|実装|エンジニア)/i.test(text)) return `${themes[1] ?? '開発'}の観点で、実装や運用の手触りに直結しやすい話題です。`;
+  return `${themes[0] ?? '現在の関心'}との接続が見えやすい話題です。`;
+}
+
+function inferProfileThemes(profile) {
+  const joined = [...profile.interests, ...profile.currentProjects].join(' / ');
+  const themes = [];
+  if (/(llm|ai|agent|ローカルllm)/i.test(joined)) themes.push('ローカルLLM活用');
+  if (/(mac|ios|apple|アプリ)/i.test(joined)) themes.push('Macアプリ開発');
+  if (/(pdm|プロダクト|saas|nagi)/i.test(joined)) themes.push('プロダクト設計');
+  if (/(効率|滑らか|ツール|workflow|仕事)/i.test(joined)) themes.push('業務効率化');
+  return themes.length > 0 ? themes : profile.interests.slice(0, 3);
+}
+
+function pickLeadArticle(articles) {
+  if (articles.length === 0) return null;
+  return [...articles].sort((left, right) => scoreArticleTitle(right.title) - scoreArticleTitle(left.title))[0];
+}
+
+function scoreArticleTitle(title) {
+  const normalized = title.toLowerCase();
+  let score = 0;
+  if (/(apple|mac|ram|ai|llm|agent|anthropic|tool|studio|subscription|adobe|rust|rails|scout)/i.test(normalized)) score += 3;
+  if (normalized.length <= 90) score += 1;
+  return score;
 }
 
 function looksLikeSlugFragment(token) {

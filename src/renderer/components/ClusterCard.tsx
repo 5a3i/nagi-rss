@@ -18,7 +18,9 @@ export function ClusterCard({ cluster }: ClusterCardProps): JSX.Element {
         <span className="text-xs text-ink/45">{formatDate(cluster.createdAt)}</span>
       </div>
       <h3 className="mt-4 text-xl font-semibold">{cluster.title}</h3>
+      <p className="mt-3 text-[11px] uppercase tracking-[0.18em] text-ink/40">Why this now</p>
       <p className="mt-3 text-sm leading-6 text-ink/75">{cluster.recommendationReason}</p>
+      <p className="mt-4 text-[11px] uppercase tracking-[0.18em] text-ink/40">Grouped because</p>
       <p className="mt-3 text-xs leading-5 text-ink/55">{cluster.summary || '関連理由の説明はありません。'}</p>
     </Link>
   );

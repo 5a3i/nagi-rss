@@ -4,7 +4,7 @@ import { ClusteringService } from './clusteringService';
 import { RecommendationService } from './recommendationService';
 import { SettingsService } from './settingsService';
 import { NotificationService } from './notificationService';
-import type { Article, ClusterGenerationSummary, UserProfile } from '@shared/types';
+import type { Article, ClusterGenerationSummary } from '@shared/types';
 import { getMainWindow } from '@main/window';
 
 export class RecommendationPipeline {
@@ -27,16 +27,11 @@ export class RecommendationPipeline {
     }
 
     const articles = newArticles.slice(0, settingsResult.data.maxArticlesPerRun);
-    const rawClusters = await this.clusteringService.clusterArticles(articles);
-    const clusterArticleIds = new Set(rawClusters.flatMap((cluster) => cluster.articleIds));
+    const clusters = await this.clusteringService.clusterByProfile(articles, profileResult.data);
+    const clusterArticleIds = new Set(clusters.flatMap((cluster) => cluster.articleIds));
     const articlesForRecommendation = clusterArticleIds.size === 0
       ? articles
       : this.loadArticlesForClusters(Array.from(clusterArticleIds));
-    const clusters = this.rankClustersForDisplay(
-      rawClusters,
-      articlesForRecommendation,
-      profileResult.data
-    );
     const db = getDb();
     const insert = db.prepare(`
       INSERT INTO clusters (id, title, summary, recommendation_reason, article_ids, created_at)
@@ -178,68 +173,4 @@ export class RecommendationPipeline {
     }));
   }
 
-  private rankClustersForDisplay(
-    clusters: Awaited<ReturnType<ClusteringService['clusterArticles']>>,
-    articles: Article[],
-    userProfile: UserProfile
-  ) {
-    const articleMap = new Map(articles.map((article) => [article.id, article]));
-
-    const scored = clusters
-      .map((cluster) => {
-        const clusterArticles = cluster.articleIds
-          .map((articleId) => articleMap.get(articleId))
-          .filter((article): article is Article => Boolean(article));
-
-        return {
-          cluster,
-          score: scoreClusterForUser(clusterArticles, userProfile)
-        };
-      })
-      .filter(({ cluster }) => cluster.articleIds.length > 0)
-      .sort((left, right) => right.score - left.score);
-
-    return scored.slice(0, 4).map(({ cluster }) => cluster);
-  }
-}
-
-function scoreClusterForUser(
-  articles: Article[],
-  userProfile: UserProfile
-): number {
-  if (articles.length === 0) {
-    return 0;
-  }
-
-  const combined = articles
-    .map((article) => `${article.title} ${article.summary ?? ''} ${article.contentSnippet ?? ''}`)
-    .join(' ')
-    .toLowerCase();
-  const profileTerms = [...userProfile.interests, ...userProfile.currentProjects]
-    .join(' ')
-    .toLowerCase();
-
-  const uniqueFeeds = new Set(articles.map((article) => article.feedId)).size;
-  const feedDiversityPenalty = uniqueFeeds === 1 && articles.length >= 2 ? 0.6 : 0;
-
-  let score = articles.length >= 2 ? 1.2 : 0.45;
-  score -= feedDiversityPenalty;
-
-  if (/(llm|ai|agent|prompt|chatgpt|claude|gemma|ollama)/i.test(combined)) score += 0.8;
-  if (/(mac|apple|ios|desktop|app|ux|product|workflow)/i.test(combined)) score += 0.45;
-  if (/(rust|rails|developer|cli|開発|実装|エンジニア)/i.test(combined)) score += 0.45;
-
-  if (/(llm|ai|mac|product|workflow|rss|アプリ|開発)/i.test(profileTerms)) {
-    score += 0.35;
-  }
-
-  if (/(prime day|deal|sale|shopping|fortnite|skin|midterms|election)/i.test(combined)) {
-    score -= 0.9;
-  }
-
-  if (articles.length === 1 && !/(llm|ai|mac|apple|adobe|rust|rails|app)/i.test(combined)) {
-    score -= 0.4;
-  }
-
-  return score;
 }
